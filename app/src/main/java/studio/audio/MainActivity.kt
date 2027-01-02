@@ -3,10 +3,18 @@ package studio.audio
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.*
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.*
 import android.view.*
 import android.widget.*
+
+private const val BG = 0xFF0F1115.toInt()
+private const val CARD = 0xFF1C212B.toInt()
+private const val ACCENT = 0xFF22D3EE.toInt()
+private const val TXT = 0xFFE6EAF0.toInt()
 
 class MainActivity : Activity() {
     private var project: Project? = null
@@ -20,6 +28,7 @@ class MainActivity : Activity() {
     private val bars = ArrayList<SeekBar>()
     private val bands = defaultBands()
     private val refresh = ArrayList<() -> Unit>()
+    private lateinit var playButton: TextView
     private lateinit var wave: Wave
     private lateinit var time: TextView
     private lateinit var progress: SeekBar
@@ -27,25 +36,42 @@ class MainActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; setBackgroundColor(0xFF101418.toInt()) }
-        time = TextView(this).apply { textSize = 18f; gravity = Gravity.CENTER; text = "Importe um áudio" }
-        wave = Wave(this)
-        progress = SeekBar(this).apply { max = 1000 }
+        window.statusBarColor = BG; window.navigationBarColor = BG
+        val root = column().apply { fitsSystemWindows = true; setBackgroundColor(BG); setPadding(dp(12), dp(8), dp(12), dp(8)) }
+
+        val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        header.addView(label("Audio Studio", 20f, TXT).apply { typeface = Typeface.DEFAULT_BOLD }, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(chip("Importar") { pick(Intent.ACTION_OPEN_DOCUMENT, "audio/*", 1) })
+        header.addView(chip("Exportar", ACCENT) { exportDialog() })
+        root.addView(header)
+
+        time = label("Importe um áudio", 22f, TXT).apply { gravity = Gravity.CENTER; typeface = Typeface.MONOSPACE; setPadding(0, dp(10), 0, dp(6)) }
+        root.addView(time)
+        wave = Wave(this).apply { background = shape(CARD); clipToOutline = true }
+        root.addView(wave, LinearLayout.LayoutParams(-1, 0, 1f))
+        progress = SeekBar(this).apply { max = 1000; setPadding(dp(12), dp(10), dp(12), dp(10)) }
         progress.setOnSeekBarChangeListener(listen { v -> project?.let { seek((it.length.toLong() * v / 1000).toInt()) } })
-        root.addView(time); root.addView(wave, LinearLayout.LayoutParams(-1, 0, 1f)); root.addView(progress)
-        row(root, "Importar" to { pick(Intent.ACTION_OPEN_DOCUMENT, "audio/*", 1) },
-            "Exportar" to { exportDialog() })
-        row(root, "▶/⏸" to { toggle() }, "■" to { seek(0) }, "-5s" to { jump(-5) }, "+5s" to { jump(5) },
-            "Zoom +" to { zoom = minOf(zoom * 2, 4096f) }, "Zoom -" to { zoom = maxOf(zoom / 2, 1f) })
-        row(root, "Início sel." to { selA = now() }, "Fim sel." to { selB = now() },
-            "Excluir sel." to { edit { if (selA >= 0 && selB >= 0) it.delete(minOf(selA, selB), maxOf(selA, selB)) } },
-            "Cortar (manter)" to { edit { if (selA >= 0 && selB >= 0) it.keep(minOf(selA, selB), maxOf(selA, selB)) } })
-        row(root, "+Marcador" to { edit { it.mark(pos) } }, "Marcadores" to { markerList() },
-            "Excluir até marcador" to { edit { p -> p.markers.firstOrNull { it > pos }?.let { p.delete(pos, it) } } },
-            "Excluir até o fim" to { edit { it.delete(pos, it.length) } })
-        row(root, "Desfazer" to { edit { it.undo() } }, "Refazer" to { edit { it.redo() } }, "Histórico" to { historyList() })
-        row(root, "Fade-in" to { fade("Fade-in", 0f, 1f) }, "Fade-out" to { fade("Fade-out", 1f, 0f) },
-            "Ganho" to { gainDialog() }, "Normalizar" to { normalize() })
+        root.addView(progress)
+
+        playButton = chip("▶", ACCENT) { toggle() }
+        val transport = grid(chip("−") { zoom = maxOf(zoom / 2, 1f) }, chip("⏪ 5") { jump(-5) }, playButton,
+            chip("■") { pause(); pos = 0 }, chip("5 ⏩") { jump(5) }, chip("+") { zoom = minOf(zoom * 2, 4096f) })
+        root.addView(transport)
+
+        val editPanel = column()
+        editPanel.addView(grid(chip("[ Início") { selA = now() }, chip("Fim ]") { selB = now() }, chip("Limpar") { selA = -1; selB = -1 }))
+        editPanel.addView(grid(chip("✂ Excluir") { edit { if (selA >= 0 && selB >= 0) it.delete(minOf(selA, selB), maxOf(selA, selB)) } },
+            chip("Manter seleção") { edit { if (selA >= 0 && selB >= 0) it.keep(minOf(selA, selB), maxOf(selA, selB)) } }))
+        editPanel.addView(grid(chip("+ Marcador") { edit { it.mark(pos) } }, chip("Marcadores") { markerList() }))
+        editPanel.addView(grid(chip("Excluir até marcador") { edit { p -> p.markers.firstOrNull { it > pos }?.let { p.delete(pos, it) } } },
+            chip("Excluir até o fim") { edit { it.delete(pos, it.length) } }))
+        editPanel.addView(grid(chip("↶ Desfazer") { edit { it.undo() } }, chip("↷ Refazer") { edit { it.redo() } }, chip("Histórico") { historyList() }))
+
+        val fx = column()
+        fx.addView(grid(chip("Fade-in") { fade("Fade-in", 0f, 1f) }, chip("Fade-out") { fade("Fade-out", 1f, 0f) }))
+        fx.addView(grid(chip("Ganho") { gainDialog() }, chip("Normalizar") { normalize() }))
+
+        val graphic = column()
         val presets = linkedMapOf<String, (Double) -> Float>(
             "Flat" to { _ -> 0f },
             "Voz" to { f -> if (f < 100) -9f else if (f in 1500.0..5000.0) 3f else 0f },
@@ -53,24 +79,64 @@ class MainActivity : Activity() {
             "Graves+" to { f -> if (f <= 160) 5f else 0f },
             "Agudos+" to { f -> if (f >= 5000) 5f else 0f },
             "Música" to { f -> if (f <= 100) 3f else if (f >= 8000) 2.5f else 0f })
-        row(root, *presets.map { (name, fn) -> name to { if (name == "Flat") { bands.forEach { it.on = false }; refresh.forEach { it() }; apply() }; bars.forEachIndexed { i, b -> gain(i, fn(Eq.FREQS[i])); b.progress = ((gains[i] + 12) * 2).toInt() } } }.toTypedArray())
-        row(root, "Salvar preset" to { savePreset() }, "Personalizado" to { loadPreset() })
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        bands.forEach { addBand(list, it) }
+        val chips = LinearLayout(this)
+        presets.forEach { (name, fn) -> chips.addView(chip(name) {
+            if (name == "Flat") { bands.forEach { it.on = false }; refresh.forEach { it() }; apply() }
+            bars.forEachIndexed { i, b -> gain(i, fn(Eq.FREQS[i])); b.progress = ((gains[i] + 12) * 2).toInt() }
+        }) }
+        chips.addView(chip("Salvar") { savePreset() }); chips.addView(chip("Personalizado") { loadPreset() })
+        graphic.addView(HorizontalScrollView(this).apply { addView(chips) })
+        val sliders = LinearLayout(this)
         Eq.FREQS.forEachIndexed { i, f ->
-            val label = TextView(this)
-            fun show() { label.text = "${f.toString().removeSuffix(".0")} Hz  ${"%+.1f".format(gains[i])} dB" }
-            val bar = SeekBar(this).apply { max = 48; progress = 24 }
+            val db = label("0", 11f, ACCENT).apply { gravity = Gravity.CENTER }
+            val bar = SeekBar(this).apply { max = 48; progress = 24; rotation = 270f }
             bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar, v: Int, user: Boolean) { gain(i, v / 2f - 12); show() }
-                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onProgressChanged(s: SeekBar, v: Int, user: Boolean) { gain(i, v / 2f - 12); db.text = "%+.1f".format(gains[i]) }
+                override fun onStartTrackingTouch(s: SeekBar) { s.parent.requestDisallowInterceptTouchEvent(true) }
                 override fun onStopTrackingTouch(s: SeekBar) {}
             })
-            show(); bars.add(bar); list.addView(label); list.addView(bar)
+            bars.add(bar)
+            val col = column()
+            col.addView(db)
+            col.addView(FrameLayout(this).apply { addView(bar, FrameLayout.LayoutParams(dp(150), dp(44), Gravity.CENTER)) }, LinearLayout.LayoutParams(dp(46), dp(150)))
+            val hz = if (f >= 1000) "${(f / 1000).toString().removeSuffix(".0")}k" else f.toString().removeSuffix(".0")
+            col.addView(label(hz, 11f, TXT).apply { gravity = Gravity.CENTER })
+            sliders.addView(col)
         }
-        root.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        graphic.addView(HorizontalScrollView(this).apply { addView(sliders) })
+
+        val parametric = column()
+        bands.forEach { addBand(parametric, it) }
+
+        val panels = listOf(editPanel, fx, graphic, parametric).map { p -> ScrollView(this).apply { addView(p) } }
+        val tabs = ArrayList<TextView>()
+        fun open(n: Int) {
+            panels.forEachIndexed { i, p -> p.visibility = if (i == n) View.VISIBLE else View.GONE }
+            tabs.forEachIndexed { i, t -> t.background = shape(if (i == n) ACCENT else CARD); t.setTextColor(if (i == n) BG else TXT) }
+        }
+        listOf("Editar", "Efeitos", "EQ", "Paramétrico").forEachIndexed { i, n -> tabs.add(chip(n) { open(i) }) }
+        root.addView(grid(*tabs.toTypedArray()))
+        val area = FrameLayout(this)
+        panels.forEach { area.addView(it) }
+        root.addView(area, LinearLayout.LayoutParams(-1, dp(250)))
+        open(0)
         setContentView(root)
         tick()
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    private fun shape(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(12).toFloat() }
+    private fun label(t: String, size: Float, color: Int) = TextView(this).apply { text = t; textSize = size; setTextColor(color) }
+    private fun chip(t: String, color: Int = CARD, action: () -> Unit) = label(t, 13f, if (color == ACCENT) BG else TXT).apply {
+        gravity = Gravity.CENTER; minHeight = dp(44); setPadding(dp(10), 0, dp(10), 0)
+        background = shape(color)
+        foreground = RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), null, shape(Color.WHITE))
+        setOnClickListener { if (!busy) action() }
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
+    }
+    private fun grid(vararg items: View) = LinearLayout(this).apply {
+        items.forEach { addView(it, LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }) }
     }
 
     private fun addBand(list: LinearLayout, b: Band) {
@@ -121,11 +187,6 @@ class MainActivity : Activity() {
         refresh.forEach { it() }; apply()
     }
 
-    private fun row(root: LinearLayout, vararg items: Pair<String, () -> Unit>) {
-        val r = LinearLayout(this)
-        for ((t, f) in items) r.addView(Button(this).apply { text = t; isAllCaps = false; setOnClickListener { if (!busy) f() } })
-        root.addView(HorizontalScrollView(this).apply { addView(r) })
-    }
     private fun listen(f: (Int) -> Unit) = object : SeekBar.OnSeekBarChangeListener {
         override fun onProgressChanged(s: SeekBar, v: Int, user: Boolean) { if (user && !busy) f(v) }
         override fun onStartTrackingTouch(s: SeekBar) {}
@@ -211,6 +272,7 @@ class MainActivity : Activity() {
             time.text = if (busy) "Processando…" else "${clock(at, p.src.rate)} / ${clock(p.length, p.src.rate)}"
             progress.progress = (at * 1000L / maxOf(p.length, 1)).toInt()
         }
+        playButton.text = if (player?.playing == true) "❚❚" else "▶"
         wave.invalidate()
         ui.postDelayed({ tick() }, 30)
     }
